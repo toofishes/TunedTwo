@@ -4,6 +4,10 @@ Running log of meaningful changes. Newest first.
 
 ---
 
+## 2026-12-10 — CI: switch to Xcode 27 runner
+
+Switched `build.yml` from `macos-26` (Xcode 26.6) to the GA `xcode-27` runner with Xcode 27.2 selected, matching local; the 26.x SDK lacks Sendable annotations for `AVAudioEngine`/`AVAudioPlayerNode` and broke `AudioPlayer`.
+
 ## 2026-11-13 — Tidy CLI scan output
 
 Added `scan --quiet` to omit frequencies without HD Radio. Found stations now use `93.9 MHz (PMSI 1)` and shorter `Audio:` / `Data:` labels; empty station-name lines are no longer printed.
