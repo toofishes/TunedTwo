@@ -11,7 +11,6 @@ import TunedTwoCore
 struct ContentView: View {
     @State private var state: TunerState
     private var session: TunerSession
-    @State private var retuneTask: Task<Void, Never>?
     @State private var selectedTab: String = ""
 
     init() {
@@ -27,9 +26,11 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: Theme.sectionSpacing) {
             ContentHeader()
-            Controls(state: $state) {
-                togglePlayback()
-            }
+            Controls(
+                state: $state,
+                togglePlayback: { togglePlayback() },
+                submitFrequency: { submitFrequency() },
+                stepFrequency: { stepFrequency(by: $0) })
             Divider()
             TabView(selection: $selectedTab) {
                 Tab("Radio", systemImage: "radio", value: "radio") {
@@ -56,16 +57,10 @@ struct ContentView: View {
         .onChange(of: state.currentProgram) { _, newProgram in
             Task { await session.setProgram(newProgram) }
         }
-        .onChange(of: state.frequencyMHz) { _, _ in
-            scheduleRetune()
-        }
         .onAppear {
             if ProcessInfo.processInfo.environment["TUNEDTWO_SMOKE_TEST"] == "1" {
                 Task { await runSmokeTest() }
             }
-        }
-        .onDisappear {
-            retuneTask?.cancel()
         }
     }
 
@@ -73,6 +68,17 @@ struct ContentView: View {
 
     private func togglePlayback() {
         Task { await togglePlaybackAsync() }
+    }
+
+    /// Return in the frequency field starts playback when idle, or retunes
+    /// (rather than toggles off) a running session.
+    private func submitFrequency() {
+        state.frequencyMHz = TunerState.snappedFrequencyMHz(state.frequencyMHz)
+        if state.isPlaying {
+            retuneNow()
+        } else {
+            togglePlayback()
+        }
     }
 
     private func togglePlaybackAsync() async {
@@ -84,6 +90,7 @@ struct ContentView: View {
     }
 
     private func startPlayback() async {
+        state.frequencyMHz = TunerState.snappedFrequencyMHz(state.frequencyMHz)
         let configuration: TunerConfiguration
         if let samplePath = ProcessInfo.processInfo.environment["TUNEDTWO_SAMPLE_FILE"] {
             let sampleURL = URL(fileURLWithPath: samplePath)
@@ -109,16 +116,18 @@ struct ContentView: View {
         await session.start(configuration)
     }
 
-    /// Retunes a running RTL-SDR session when the frequency field changes.
-    /// Debounced because each keystroke would otherwise reopen the demodulator.
-    private func scheduleRetune() {
-        retuneTask?.cancel()
-        retuneTask = Task {
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            guard !state.isSampleFile, state.isPlaying,
-                let frequencyHz = state.frequencyHz
-            else { return }
+    /// Stepper clicks retune immediately while playing; when idle they only
+    /// update the field.
+    private func stepFrequency(by delta: Double) {
+        state.frequencyMHz = TunerState.snappedFrequencyMHz(state.frequencyMHz + delta)
+        if state.isPlaying {
+            retuneNow()
+        }
+    }
+
+    private func retuneNow() {
+        guard !state.isSampleFile, let frequencyHz = state.frequencyHz else { return }
+        Task {
             await session.retune(frequencyHz: frequencyHz)
             state.clearForFrequencyChange()
         }
@@ -168,19 +177,12 @@ private struct ContentHeader: View {
     }
 }
 
-extension BinaryFloatingPoint {
-    func roundedToFMFrequency() -> Self {
-        // US FM frequencies range from 87.9 to 107.9
-        // Align the grid to multiples of 0.2 by subtracting 0.1
-        let shifted = (self - 0.1) * 5.0
-        let rounded = shifted.rounded(.toNearestOrEven)
-        return (rounded * 0.2) + 0.1
-    }
-}
-
 private struct Controls: View {
     @Binding var state: TunerState
     let togglePlayback: () -> Void
+    let submitFrequency: () -> Void
+    let stepFrequency: (Double) -> Void
+    @FocusState private var frequencyFieldFocused: Bool
 
     var body: some View {
         Form {
@@ -194,32 +196,32 @@ private struct Controls: View {
                     }
                 } else {
                     HStack {
-                        let frequencyRange = 87.9...107.9
-                        let frequencyBinding = Binding<Double>(
-                            get: { state.frequencyMHz },
-                            set: { newValue in
-                                if newValue < frequencyRange.lowerBound {
-                                    state.frequencyMHz = frequencyRange.lowerBound
-                                } else if newValue > frequencyRange.upperBound {
-                                    state.frequencyMHz = frequencyRange.upperBound
-                                } else {
-                                    state.frequencyMHz = newValue.roundedToFMFrequency()
-                                }
-                            }
-                        )
                         TextField(
-                            "Frequency", value: frequencyBinding,
+                            "Frequency", value: $state.frequencyMHz,
                             format: .number.grouping(.never).precision(.fractionLength(1))
                         )
+                        .focused($frequencyFieldFocused)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: Theme.frequencyFieldWidth)
+                        .onSubmit { submitFrequency() }
+                        .onChange(of: frequencyFieldFocused) { _, focused in
+                            // Snap on blur; tuning stays Enter/stepper-triggered.
+                            if !focused {
+                                state.frequencyMHz = TunerState.snappedFrequencyMHz(
+                                    state.frequencyMHz)
+                            }
+                        }
 
                         Text("MHz")
                             .font(Theme.Fonts.meta)
                             .foregroundStyle(.secondary)
 
-                        Stepper("", value: $state.frequencyMHz, in: frequencyRange, step: 0.2)
-                            .labelsHidden()
+                        Stepper(
+                            "",
+                            onIncrement: { stepFrequency(0.2) },
+                            onDecrement: { stepFrequency(-0.2) }
+                        )
+                        .labelsHidden()
                     }
                 }
 

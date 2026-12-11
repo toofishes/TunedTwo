@@ -79,6 +79,17 @@ public final class TunerState {
     /// Frequency in MHz when using an RTL-SDR.
     public var frequencyMHz: Double = 103.5
 
+    /// US FM broadcast band (MHz).
+    public static let frequencyRangeMHz: ClosedRange<Double> = 87.9...107.9
+
+    /// Clamps to the FM band and snaps to the 0.1-offset 0.2 MHz channel
+    /// grid (87.9, 88.1, … 107.9).
+    public static func snappedFrequencyMHz(_ mhz: Double) -> Double {
+        let clamped = min(max(mhz, frequencyRangeMHz.lowerBound), frequencyRangeMHz.upperBound)
+        let shifted = (clamped - 0.1) * 5.0
+        return (shifted.rounded(.toNearestOrEven) * 0.2) + 0.1
+    }
+
     /// Set when the current session is playing from `TUNEDTWO_SAMPLE_FILE`.
     public var isSampleFile: Bool = false
 

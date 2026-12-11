@@ -4,6 +4,10 @@ Running log of meaningful changes. Newest first.
 
 ---
 
+## 2026-12-11 — Explicit frequency retuning
+
+Replaced the debounced auto-retune with explicit actions: Enter in the frequency field starts playback or retunes a running session, stepper clicks retune immediately, and the field value snaps to the FM grid on submit, blur, and playback start. The band range and grid-snapping now live in `TunerState` (`frequencyRangeMHz` / `snappedFrequencyMHz`).
+
 ## 2026-12-10 — CI: switch to Xcode 27 runner
 
 Switched `build.yml` from `macos-26` (Xcode 26.6) to the GA `xcode-27` runner with Xcode 27.2 selected, matching local; the 26.x SDK lacks Sendable annotations for `AVAudioEngine`/`AVAudioPlayerNode` and broke `AudioPlayer`.
